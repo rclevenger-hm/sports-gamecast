@@ -39,6 +39,8 @@ jobs:
       - name: Install Chromium
         working-directory: test
         run: npx playwright install chromium --with-deps
+      - name: Test Pages artifact visibility without deploying
+        run: node --test test/pages_artifact_visibility.mjs
       - name: Run tests
         working-directory: test
         run: npm test
@@ -47,6 +49,11 @@ jobs:
     name: Refresh broadcasts & deploy GitHub Pages
     if: github.event_name != 'pull_request'
     needs: test
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -83,8 +90,14 @@ jobs:
             }
           }
           NODE
-      - uses: actions/upload-pages-artifact@v3
+      - id: pages-upload
+        uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+      - name: Wait for uploaded Pages artifact visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_ARTIFACT_ID: ${{ steps.pages-upload.outputs.artifact_id }}
+        run: node scripts/wait-for-pages-artifact.mjs
       - id: deployment
         uses: actions/deploy-pages@v4
