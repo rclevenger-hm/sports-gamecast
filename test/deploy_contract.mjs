@@ -22,4 +22,13 @@ const pushPosition = workflow.indexOf('<script src="push-subscriptions.js"></scr
 const pwaPosition = workflow.indexOf('<script src="pwa.js"></script>');
 assert(pushPosition !== -1 && pwaPosition > pushPosition, 'push subscription runtime should load before the PWA runtime');
 
+const uploadPosition = workflow.indexOf('uses: actions/upload-pages-artifact@v3');
+const visibilityPosition = workflow.indexOf('run: node scripts/wait-for-pages-artifact.mjs');
+const deployPosition = workflow.indexOf('uses: actions/deploy-pages@v4');
+assert(uploadPosition !== -1 && uploadPosition < visibilityPosition && visibilityPosition < deployPosition,
+  'Pages must wait for artifact visibility after upload and before deployment');
+assert(workflow.includes('PAGES_ARTIFACT_ID: ${{ steps.pages-upload.outputs.artifact_id }}'),
+  'Visibility wait must use the exact ID returned by this upload');
+assert(/deploy:\n[^]*?if: github\.event_name != 'pull_request'/.test(workflow), 'Pull requests must not deploy');
+
 console.log('Pages deployment contract valid.');
