@@ -1,3 +1,4 @@
+import strictAssert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
@@ -193,7 +194,78 @@ await page.waitForFunction(() => document.querySelector('.alerts-background').te
 assert('pending disable cannot be submitted twice', await page.evaluate(() => window.__pushCalls.filter(call => call.type === 'unsubscribe').length === 1));
 assert('disable remains inactive after the pending preference edit', await page.locator('.alerts-background').getAttribute('aria-pressed') === 'false');
 
-await browser.close();
+const key = 'sports-gamecast-notification-prefs-v1';
+
+try {
+  for (const [stored, enabled, final] of [
+    ['null', false, true],
+    ['[]', false, true],
+    ['"invalid"', false, true],
+    ['{broken', false, true],
+    ['{"enabled":"true","final":false}', false, false],
+    ['{"enabled":true,"final":false}', true, false],
+  ]) {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await page.addInitScript(({ key, stored }) => {
+        if (!sessionStorage.getItem('preference-test-initialized')) {
+          localStorage.setItem(key, stored);
+          sessionStorage.setItem('preference-test-initialized', '1');
+        }
+        window.__notifications = 0;
+        window.__permissionRequests = 0;
+        window.__subscriptions = 0;
+        window.SportsGamecastPush = {
+          configured: () => true,
+          getSubscription: async () => null,
+          sync: async () => false,
+          subscribe: async () => { window.__subscriptions++; },
+        };
+        class MockNotification {
+          static permission = 'granted';
+          static requestPermission() {
+            window.__permissionRequests++;
+            return Promise.resolve('granted');
+          }
+          constructor() { window.__notifications++; }
+        }
+        Object.defineProperty(window, 'Notification', { configurable: true, value: MockNotification });
+      }, { key, stored });
+      await page.route(/^https?:\/\//, route => {
+        if (route.request().url().includes('site.api.espn.com/')) {
+          return route.fulfill({ status: 200, contentType: 'application/json', body: scoreboard,
+            headers: { 'access-control-allow-origin': '*' } });
+        }
+        return route.abort();
+      });
+      await page.goto('file://' + indexPath);
+      await page.locator('.alerts-panel').waitFor({ timeout: 3000 });
+      await page.locator('a.card').first().waitFor({ timeout: 3000 });
+      strictAssert.equal(await page.locator('.alerts-enable').getAttribute('aria-pressed'), String(enabled), stored);
+      strictAssert.equal(await page.locator('.alerts-options input').last().isChecked(), final, stored);
+      strictAssert.equal(await page.locator('.alerts-options input').last().isDisabled(), !enabled, stored);
+      strictAssert.deepEqual(await page.evaluate(() => [window.__notifications, window.__permissionRequests, window.__subscriptions]), [0, 0, 0], stored);
+      if (stored === 'null') {
+        await page.locator('.alerts-enable').click();
+        await page.locator('.alerts-options input').last().uncheck();
+        const persisted = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
+        strictAssert.equal(persisted.enabled, true);
+        strictAssert.equal(persisted.final, false);
+        await page.reload();
+        await page.locator('.alerts-panel').waitFor({ timeout: 3000 });
+        strictAssert.equal(await page.locator('.alerts-enable').getAttribute('aria-pressed'), 'true');
+        strictAssert.equal(await page.locator('.alerts-options input').last().isChecked(), false);
+      }
+      console.log('Notification preference recovery:', stored);
+    } finally {
+      await context.close();
+    }
+  }
+} finally {
+  await browser.close();
+}
+
 if (failures.length) {
   console.error('\n' + failures.length + ' notification assertion(s) failed');
   process.exit(1);

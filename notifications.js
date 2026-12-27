@@ -36,6 +36,7 @@
 
   function readPrefs() {
     var parsed = safeParse(PREFS_KEY, {});
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) parsed = {};
     var prefs = {};
     Object.keys(defaults).forEach(function (key) {
       prefs[key] = typeof parsed[key] === "boolean" ? parsed[key] : defaults[key];
